@@ -49,6 +49,10 @@ It then creates the MySQL database and user (with a random password), writes `.e
 moves Namecheap's parking page to `~/public_html_old`, points the website at the app,
 installs `~/deploy.sh` and runs the first deploy. It ends with `Setup complete`.
 
+> **Private repo?** The command above only works while the GitHub repo is public. If it's
+> private, first do [Private repo: add a deploy key](#private-repo-add-a-deploy-key), then use
+> the `git@github.com:` clone command shown there.
+
 If it stops, it says why (usually a PHP setting). Fix that and run the same
 `bash ~/gp-transmission/scripts/server-setup.sh` again. Steps that are already done get skipped.
 
@@ -110,6 +114,58 @@ GitHub's `main`.
 ~/deploy.sh                 ← runs scripts/server-deploy.sh
 ```
 
+## Private repo: add a deploy key
+
+While the repo is public, the server downloads it from GitHub without logging in. If you make
+the repo private, the setup clone and `./deploy.sh` fail with an authentication error until the
+server has a **deploy key**: a read-only key that lets only this server read only this repo.
+Set it up once:
+
+1. In cPanel → **Terminal**, create the key and print its public half:
+
+   ```bash
+   ssh-keygen -t ed25519 -f ~/.ssh/id_ed25519 -N "" -C "namecheap-deploy"
+   ```
+
+   ```bash
+   cat ~/.ssh/id_ed25519.pub
+   ```
+
+2. On GitHub, open the repo → **Settings → Deploy keys → Add deploy key**. Paste the line
+   that starts with `ssh-ed25519` and leave **Allow write access** unticked.
+
+3. Back in the Terminal, check that GitHub accepts the key. Answer `yes` to the first-time
+   fingerprint question. It should say `Hi Zach262626/gp-transmission!`:
+
+   ```bash
+   ssh -T git@github.com
+   ```
+
+4. Get the code using the SSH address:
+
+   - **Not set up yet:** use this command instead of the one in *First-time setup* → step 3:
+
+     ```bash
+     git clone git@github.com:Zach262626/gp-transmission.git ~/gp-transmission && bash ~/gp-transmission/scripts/server-setup.sh
+     ```
+
+   - **Already set up:** switch the existing copy to SSH. `./deploy.sh` then works as before:
+
+     ```bash
+     cd ~/gp-transmission && git remote set-url origin git@github.com:Zach262626/gp-transmission.git
+     ```
+
+If step 3 hangs or says `Connection refused`, the server is blocking GitHub's normal SSH port.
+Run this once to connect over port 443 instead, then retry step 3:
+
+```bash
+printf 'Host github.com\n  HostName ssh.github.com\n  Port 443\n' >> ~/.ssh/config
+```
+
+The optional GitHub Actions workflow needs none of this. It can always read its own repo.
+
+---
+
 ## Optional extras
 
 - **Mailgun instead of the built-in mail:** set `MAIL_MAILER=mailgun`,
@@ -129,6 +185,7 @@ GitHub's `main`.
 | Symptom | Fix (in cPanel → Terminal) |
 |---|---|
 | No *Terminal* in cPanel | Ask Namecheap live chat to enable shell/SSH access for the account |
+| `Repository not found` / `Authentication failed` / `Permission denied (publickey)` from git | Repo is private: see [Private repo: add a deploy key](#private-repo-add-a-deploy-key) |
 | 500 error on every page | `tail -50 ~/gp-transmission/storage/logs/laravel.log` |
 | Still see the Namecheap parking page | DNS hasn't switched yet (wait), or check step 2 |
 | Changed `.env` but nothing changed | `cd ~/gp-transmission && php artisan optimize` |
