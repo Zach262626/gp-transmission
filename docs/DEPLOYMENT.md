@@ -1,87 +1,106 @@
 # Deploying to Namecheap (cPanel)
 
-## How updates work (after the one-time setup below)
+Deploys are **manual**: pushing to GitHub does not change the live site. You update it
+yourself by SSHing into the server and running one script.
 
 ```
-git push origin main   →   GitHub Actions runs tests   →   if green, uploads the site over SSH,
-                                                            runs migrations, rebuilds caches
+your PC:  commit + git push origin main
+server:   ./deploy.sh      → pulls main from GitHub, installs packages, migrates, rebuilds caches
 ```
-
-That's it: merge or push to `main` and the live site updates in ~2–3 minutes.
-Watch progress in the repo's **Actions** tab. If tests fail, nothing is deployed.
-You can also redeploy without a new commit: **Actions → Deploy to Namecheap → Run workflow**.
-
-What the deploy never touches on the server: `.env`, `storage/logs`, sessions, uploaded files.
 
 Server layout:
 
 ```
-~/gp-transmission/          ← the Laravel app (uploaded by the deploy)
-~/gp-transmission/.env      ← production settings (you create this once, by hand)
+~/deploy.sh                 ← the update script (copy of scripts/server-deploy.sh)
+~/gp-transmission/          ← git clone of this repo (main branch)
+~/gp-transmission/.env      ← production settings (created once, by hand; never in git)
 ~/public_html  →  ~/gp-transmission/public   (symlink, so only /public is web-visible)
+~/public_html_old           ← Namecheap's original parking page, kept just in case
 ```
+
+In the commands below, replace `CPANELUSER` with your cPanel username and `SERVER_IP` with
+the server's IP (cPanel home page sidebar → *Shared IP Address*). SSH on Namecheap shared
+hosting uses port **21098**.
+
+---
+
+## Updating the live site (every time)
+
+### On your PC
+
+1. Make and test your changes.
+2. **If you changed any SCSS, CSS or JS:** run `npm run build`. The server has no Node, so it
+   uses the compiled files in `public/build` straight from git.
+3. Commit everything (including `public/build`) and push to `main`:
+
+   ```bash
+   git push origin main
+   ```
+
+### On the server
+
+```bash
+ssh -i ~/.ssh/gp_deploy -p 21098 CPANELUSER@SERVER_IP
+./deploy.sh
+exit
+```
+
+It prints each step and ends with `Done. The live site is now running: <commit>`.
+It takes about 30 seconds.
+
+What `deploy.sh` never touches: `.env`, `storage/` (logs, sessions, uploads), and any other
+file git ignores. It **does** discard code edits made directly on the server, because the
+server's code always matches GitHub's `main` exactly.
+
+### Rolling back
+
+To put the previous version back, revert the bad commit on your PC (`git revert <commit>`),
+push, and run `./deploy.sh` again.
 
 ---
 
 ## One-time setup
 
-### 1. PHP version (cPanel → *Select PHP Version*)
+### 1. PHP (cPanel → *Select PHP Version*)
 
-- Set PHP to **8.3** (8.2 minimum).
-- Make sure these extensions are ticked: `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`,
-  `xml`, `ctype`, `fileinfo`, `curl`, `intl`, `bcmath`, `zip`.
+PHP **8.2 or newer**, with `pdo_mysql`, `mbstring`, `openssl`, `tokenizer`, `xml`, `ctype`,
+`fileinfo`, `curl`, `intl`, `bcmath` and `zip` ticked.
 
 ### 2. Database (cPanel → *MySQL® Databases*)
 
-1. Create a database, e.g. `gpweb` → cPanel names it `<cpaneluser>_gpweb`.
-2. Create a user with a strong password → `<cpaneluser>_gpuser`.
+1. Create a database (cPanel prefixes it: `CPANELUSER_gpweb`).
+2. Create a user with a strong password (`CPANELUSER_gpuser`). Avoid `#`, `"` and spaces.
 3. *Add User To Database* → tick **ALL PRIVILEGES**.
 
-Keep the full prefixed names and password for the `.env` in step 5.
-
-### 3. SSH key for GitHub (on your PC)
-
-Namecheap shared hosting uses SSH port **21098**. In Git Bash:
+### 3. SSH key (on your PC, in Git Bash)
 
 ```bash
 ssh-keygen -t ed25519 -f ~/.ssh/gp_deploy -C "github-deploy" -N ""
-cat ~/.ssh/gp_deploy.pub     # copy this
+cat ~/.ssh/gp_deploy.pub
 ```
 
-In cPanel → *SSH Access* → *Manage SSH Keys* → **Import Key**: give it a name, paste the
-**public** key, import. Then back in the list click **Manage → Authorize**.
+cPanel → *SSH Access* → *Manage SSH Keys* → **Import Key**: paste the `.pub` contents into the
+public key box (leave the private key box empty) → Import. Then **Manage → Authorize**.
 
-Test it (host/username are on the cPanel home page sidebar, or in your Namecheap welcome email):
+Test it: `ssh -i ~/.ssh/gp_deploy -p 21098 CPANELUSER@SERVER_IP`.
+
+> Use the server **IP**, not the domain, until DNS (step 7) points at the hosting.
+> If SSH is refused even with an authorized key, ask Namecheap support to enable SSH.
+
+### 4. Get the code onto the server
+
+The server needs to pull from GitHub. Over SSH:
 
 ```bash
-ssh -i ~/.ssh/gp_deploy -p 21098 CPANELUSER@SERVER_HOST
-php -v        # must say 8.2+ ; if not, recheck step 1
+git clone https://github.com/Zach262626/gp-transmission.git ~/gp-transmission
 ```
 
-> If SSH is refused, open a Namecheap support chat and ask them to enable SSH for your account.
+(This repo is public, so HTTPS works without a key.)
 
-### 4. GitHub secrets
+### 5. Production `.env`
 
-GitHub repo → *Settings → Secrets and variables → Actions → New repository secret*:
-
-| Name              | Value                                                     |
-|-------------------|-----------------------------------------------------------|
-| `SSH_HOST`        | server hostname/IP (same as the `ssh` test above)         |
-| `SSH_PORT`        | `21098`                                                   |
-| `SSH_USER`        | your cPanel username                                      |
-| `SSH_PRIVATE_KEY` | full contents of `~/.ssh/gp_deploy` (the file **without** `.pub`) |
-
-### 5. Production `.env` on the server
-
-Generate an app key on your PC: `php artisan key:generate --show` (copy the `base64:...` output).
-
-Over SSH:
-
-```bash
-mkdir -p ~/gp-transmission && nano ~/gp-transmission/.env
-```
-
-Paste and fill in:
+Generate an app key on your PC: `php artisan key:generate --show` (copy the `base64:...`).
+On the server: `nano ~/gp-transmission/.env`, paste the following and fill it in:
 
 ```dotenv
 APP_NAME="GP Transmission"
@@ -98,8 +117,8 @@ LOG_LEVEL=warning
 DB_CONNECTION=mysql
 DB_HOST=localhost
 DB_PORT=3306
-DB_DATABASE=cpaneluser_gpweb
-DB_USERNAME=cpaneluser_gpuser
+DB_DATABASE=CPANELUSER_gpweb
+DB_USERNAME=CPANELUSER_gpuser
 DB_PASSWORD="the-db-password"
 
 SESSION_DRIVER=database
@@ -123,62 +142,87 @@ ADMIN_CC_EMAIL=hatrickzach@gmail.com
 TELESCOPE_ENABLED=false
 ```
 
-Then `chmod 600 ~/gp-transmission/.env`. Save with `Ctrl+O`, `Enter`, `Ctrl+X`.
-
-Whenever you change `.env` later, run `cd ~/gp-transmission && php artisan optimize` so the
-cached config picks it up.
-
-### 6. First deploy
-
-Merge this branch into `main` and push (or *Actions → Deploy to Namecheap → Run workflow*).
-Wait for both jobs (`test`, `deploy`) to go green. This uploads the app and creates the DB tables.
-
-### 7. Point the domain at the app
-
-Over SSH:
+Save (`Ctrl+O`, `Enter`, `Ctrl+X`), then:
 
 ```bash
-mv ~/public_html ~/public_html_old        # keep Namecheap's placeholder, just in case
+chmod 600 ~/gp-transmission/.env
+cd ~/gp-transmission && php artisan config:clear && php artisan db:show
+```
+
+`db:show` must print a table with your database name. `Access denied` means the
+`DB_PASSWORD` doesn't match the cPanel user's password.
+
+Use `MAILGUN_ENDPOINT=api.eu.mailgun.net` if your Mailgun domain is in the EU region.
+Whenever you edit `.env` later, run `cd ~/gp-transmission && php artisan optimize`.
+
+### 6. Install the deploy script and run it once
+
+```bash
+cp ~/gp-transmission/scripts/server-deploy.sh ~/deploy.sh && chmod +x ~/deploy.sh
+./deploy.sh
+```
+
+The first run creates the database tables.
+
+### 7. Point the domain at the hosting
+
+**Web root.** Over SSH:
+
+```bash
+mv ~/public_html ~/public_html_old
 ln -s ~/gp-transmission/public ~/public_html
 ```
 
-Visit the domain — the site should load. (If the domain is an *addon* domain instead of the
-main one, skip the symlink and set its Document Root to `gp-transmission/public` in
-cPanel → *Domains*.)
+**DNS.** Namecheap → *Domain List* → **Manage** (gptransmission.ca) → *Advanced DNS* →
+*Host Records*:
 
-### 8. SSL / HTTPS
+- Delete any **URL Redirect Record** and any `www` **CNAME** pointing to `parkingpage.namecheap.com`.
+- **A Record**, host `@`, value = `SERVER_IP`.
+- **A Record**, host `www`, value = `SERVER_IP`.
+- Leave *Mail Settings* and existing MX records alone.
 
-Namecheap SSL certificates have to be activated and installed:
+Check after 15–60 minutes: `nslookup gptransmission.ca` should return `SERVER_IP`.
 
-1. cPanel → **Namecheap SSL** (plugin) → pick the domain and the purchased certificate →
-   it generates the CSR, validates and installs automatically. (Or: Namecheap dashboard →
-   *Product List → SSL → Activate*, then install via cPanel → *SSL/TLS*.)
-2. cPanel → *Domains* → turn on **Force HTTPS Redirect** for the domain.
+### 8. SSL / HTTPS (after DNS points at the hosting)
 
-Until the certificate is installed, `SESSION_SECURE_COOKIE=true` will break logins — set it
-to `false` temporarily if you need to log in before SSL is live.
+1. cPanel → **Namecheap SSL** → choose the domain and the certificate → **Install**.
+   No certificate listed? cPanel → *SSL/TLS Status* → tick both domains → **Run AutoSSL** (free).
+2. cPanel → *Domains* → turn on **Force HTTPS Redirect**.
 
-### 9. DNS for Mailgun
+Until the certificate is installed, `SESSION_SECURE_COOKIE=true` blocks logins. Set it to
+`false` temporarily if you need to log in before SSL is live (then `php artisan optimize`).
 
-In Mailgun → *Sending → Domains → mail.gptransmission.ca*, copy the TXT (SPF/DKIM),
-MX and CNAME records into DNS (Namecheap dashboard → *Domain List → Manage → Advanced DNS*,
-or cPanel → *Zone Editor* if the domain uses Namecheap hosting nameservers).
-Wait for Mailgun to show the domain as verified, then submit the contact form to test.
+### 9. Mailgun DNS
+
+Mailgun → *Send → Sending → Domains → mail.gptransmission.ca*: add each TXT, MX and CNAME
+record it lists in Namecheap *Advanced DNS*. For the host, use only the part before
+`.gptransmission.ca` (e.g. `mail`, `mx._domainkey.mail`). Wait for Mailgun to show
+*Verified*, then test the contact form.
 
 ### 10. Admin account
 
-Visit `https://gptransmission.ca/signin` and create an account with one of the allowlisted emails
-(see `AuthController@register`), then review submissions at `/complaints`.
+Visit `https://gptransmission.ca/signin`, register with one of the allowlisted emails
+(see `AuthController@register`), and review submissions at `/complaints`.
+
+---
+
+## Optional: deploy from GitHub instead
+
+`.github/workflows/deploy.yml` can do the same deploy from GitHub's servers. It does **not**
+run on push. Start it from *Actions → Deploy to Namecheap → Run workflow*. It needs
+repository secrets `SSH_HOST`, `SSH_PORT` (21098), `SSH_USER` and `SSH_PRIVATE_KEY`
+(contents of `~/.ssh/gp_deploy`), and a GitHub account in good billing standing.
 
 ---
 
 ## Troubleshooting
 
-| Symptom | Fix |
+| Symptom | Fix (on the server) |
 |---|---|
-| 500 error on every page | SSH in, `tail -50 ~/gp-transmission/storage/logs/laravel.log` |
-| Changed `.env` but nothing changed | `php artisan optimize` (config is cached in production) |
-| Site stuck on "Service Unavailable" after a failed deploy | `cd ~/gp-transmission && php artisan up` |
-| CSS/JS missing | Re-run the deploy; check `public/build/manifest.json` exists on the server |
+| 500 error on every page | `tail -50 ~/gp-transmission/storage/logs/laravel.log` |
+| Changed `.env` but nothing changed | `cd ~/gp-transmission && php artisan optimize` |
+| Site stuck on "Service Unavailable" | `cd ~/gp-transmission && php artisan up` |
+| New CSS/JS not showing | You forgot `npm run build` + commit `public/build` before pushing |
+| `deploy.sh` stops at "Updating the database" | Check `DB_*` values in `.env`; run `php artisan db:show` |
 | Contact form says email couldn't be sent | `tail ~/gp-transmission/storage/logs/mail*.log`; check Mailgun key/domain/DNS |
-| Deploy fails at "Configure SSH" / "Permission denied" | Key not authorized in cPanel, or wrong `SSH_USER`/`SSH_PORT` secret |
+| `Permission denied (publickey)` | Key not authorized in cPanel → *SSH Access* → *Manage SSH Keys* |

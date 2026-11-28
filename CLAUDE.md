@@ -55,7 +55,7 @@ Vite entry points are declared in `vite.config.js`: `resources/scss/app.scss` an
 ## Gotchas specific to this codebase
 
 - **Read env values through `config()`, never `env()`, in app code** — production runs `php artisan optimize` (config cache), where `env()` returns `null`. Admin recipients live at `config('mail.admin.address')` / `config('mail.admin.cc')`.
-- **Deployment:** pushing to `main` runs `.github/workflows/deploy.yml` (tests, then rsync over SSH to Namecheap cPanel). One-time server setup is in `docs/DEPLOYMENT.md`.
+- **Deployment is manual:** push to `main`, then SSH into the Namecheap cPanel server and run `./deploy.sh` (source: `scripts/server-deploy.sh`; it does `git reset --hard origin/main`, `composer install --no-dev`, `migrate --force`, `optimize`). The server has no Node, so compiled assets ship via the committed `public/build` — run `npm run build` and commit it with any SCSS/JS change. `.github/workflows/deploy.yml` is manual-trigger only (`workflow_dispatch`). Setup and steps are in `docs/DEPLOYMENT.md`.
 - MySQL engine is pinned to InnoDB in `config/database.php`; WAMP defaults to MyISAM, which silently breaks `RefreshDatabase` rollbacks.
 - **Tests:** `phpunit.xml` only registers the `Unit` and `Feature` suites. `tests/Integration/` exists but is **not** run by `php artisan test` — invoke it by path if needed.
 - `AppServiceProvider::boot()` sets `Schema::defaultStringLength(191)` (MySQL index-length workaround) — keep in mind when adding string columns/migrations.

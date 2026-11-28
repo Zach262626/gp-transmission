@@ -1,8 +1,10 @@
 name: Deploy to Namecheap
 
-# Every push to main runs the tests and, if they pass, ships the site to the
-# Namecheap (cPanel) server over SSH. Can also be started by hand from the
-# GitHub "Actions" tab ("Run workflow").
+# OPTIONAL. Deploys are normally done by hand on the server with ./deploy.sh
+# (see docs/DEPLOYMENT.md), so this workflow does NOT run on push. It only runs
+# when started from the GitHub "Actions" tab ("Run workflow"). It runs the
+# tests and, if they pass, ships the site to the Namecheap (cPanel) server
+# over SSH.
 #
 # Required repository secrets (Settings > Secrets and variables > Actions):
 #   SSH_HOST         server hostname or IP (from Namecheap/cPanel)
@@ -15,8 +17,6 @@ name: Deploy to Namecheap
 # storage/ are never overwritten by a deploy.
 
 on:
-  push:
-    branches: [main]
   workflow_dispatch:
 
 concurrency:
